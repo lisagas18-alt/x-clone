@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ホーム - X Clone</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div class="layout">
+    <header class="header">
+      <h1>ホーム</h1>
+      <div class="header-right">
+        <span class="user-info" id="user-display"></span>
+        <button class="btn-logout" onclick="handleLogout()">ログアウト</button>
+      </div>
+    </header>
+
+    <!-- 投稿フォーム -->
+    <div class="post-form">
+      <div class="post-form-inner">
+        <div class="avatar" id="avatar-icon">?</div>
+        <div class="post-form-right">
+          <textarea
+            class="post-textarea"
+            id="post-input"
+            placeholder="いまどうしてる？"
+            maxlength="280"
+            oninput="updateCharCount()"
+          ></textarea>
+          <div class="post-form-footer">
+            <span class="char-count" id="char-count">280</span>
+            <button class="btn-post" id="post-btn" onclick="submitPost()" disabled>投稿</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- タイムライン -->
+    <div class="timeline" id="timeline">
+      <div class="loading">読み込み中...</div>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="js/config.js"></script>
+  <script>
+    let currentUser = null;
+    let currentProfile = null;
+
+    // 未ログインならトップへ
+    async function init() {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) {
+        window.location.href = 'index.html';
+        return;
+      }
+      currentUser = session.user;
+
+      // プロフィール取得
+      const { data: profile } = await supabase
+        .from('profiles')
+        .select('*')
+        .eq('id', currentUser.id)
+        .single();
+
+      currentProfile = profile;
+      const name = profile?.username || currentUser.email;
+      document.getElementById('user-display').textContent = '@' + name;
+      document.getElementById('avatar-icon').textContent = name[0].toUpperCase();
+
+      loadPosts();
+
+      // リアルタイム更新
+      supabase.channel('posts')
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'posts' }, () => {
+          loadPosts();
+        })
+        .subscribe();
+    }
+
+    function updateCharCount() {
+      const input = document.getElementById('post-input');
+      const remaining = 280 - input.value.length;
+      const countEl = document.getElementById('char-count');
+      const btn = document.getElementById('post-btn');
+
+      countEl.textContent = remaining;
+      countEl.className = 'char-count' + (remaining <= 20 ? ' danger' : remaining <= 50 ? ' warning' : '');
+      btn.disabled = input.value.trim().length === 0;
+    }
+
+    async function submitPost() {
+      const input = document.getElementById('post-input');
+      const content = input.value.trim();
+      if (!content) return;
+
+      const btn = document.getElementById('post-btn');
+      btn.disabled = true;
+      btn.textContent = '投稿中...';
+
+      const { error } = await supabase.from('posts').insert({
+        user_id: currentUser.id,
+        content
+      });
+
+      if (!error) {
+        input.value = '';
+        updateCharCount();
+      }
+      btn.textContent = '投稿';
+    }
+
+    async function loadPosts() {
+      const { data: posts, error } = await supabase
+        .from('posts')
+        .select(`
+          id,
+          content,
+          created_at,
+          user_id,
+          profiles (username)
+        `)
+        .order('created_at', { ascending: false })
+        .limit(50);
+
+      const timeline = document.getElementById('timeline');
+
+      if (error || !posts) {
+        timeline.innerHTML = '<div class="loading">読み込みに失敗したで...</div>';
+        return;
+      }
+
+      if (posts.length === 0) {
+        timeline.innerHTML = '<div class="empty-msg">まだ投稿がないで。最初のつぶやきをしてみよう！</div>';
+        return;
+      }
+
+      timeline.innerHTML = posts.map(post => {
+        const username = post.profiles?.username || '不明';
+        const isOwn = post.user_id === currentUser?.id;
+        const time = formatTime(post.created_at);
+        return `
+          <div class="post-item">
+            <div class="avatar">${username[0].toUpperCase()}</div>
+            <div class="post-content">
+              <div class="post-header">
+                <span class="post-username">@${escapeHtml(username)}</span>
+                <span class="post-time">${time}</span>
+              </div>
+              <div class="post-text">${escapeHtml(post.content)}</div>
+              ${isOwn ? `<div class="post-actions"><button class="btn-delete" onclick="deletePost('${post.id}')">削除</button></div>` : ''}
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    async function deletePost(id) {
+      if (!confirm('この投稿を削除してええ？')) return;
+      await supabase.from('posts').delete().eq('id', id);
+      loadPosts();
+    }
+
+    async function handleLogout() {
+      await supabase.auth.signOut();
+      window.location.href = 'index.html';
+    }
+
+    function formatTime(dateStr) {
+      const date = new Date(dateStr);
+      const now = new Date();
+      const diff = (now - date) / 1000;
+      if (diff < 60) return 'たった今';
+      if (diff < 3600) return Math.floor(diff / 60) + '分前';
+      if (diff < 86400) return Math.floor(diff / 3600) + '時間前';
+      return date.toLocaleDateString('ja-JP');
+    }
+
+    function escapeHtml(str) {
+      return str.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+    }
+
+    init();
+  </script>
+</body>
+</html>
