@@ -103,22 +103,21 @@
       const email = document.getElementById('signup-email').value;
       const password = document.getElementById('signup-password').value;
 
-      const { error } = await supabase.auth.signUp({ email, password });
+      const { data, error } = await supabase.auth.signUp({ email, password });
       if (error) {
         showError('signup-error', error.message);
         btn.disabled = false;
         btn.textContent = 'アカウント作成';
+      } else if (data.session) {
+        // メール確認なし設定 → そのままホームへ
+        window.location.href = 'home.html';
       } else {
-        // メール確認なしですぐログイン
-        const { error: loginErr } = await supabase.auth.signInWithPassword({ email, password });
-        if (!loginErr) {
-          window.location.href = 'home.html';
-        } else {
-          showError('signup-error', '登録完了！ログインしてな');
-          switchTab('login');
-          btn.disabled = false;
-          btn.textContent = 'アカウント作成';
-        }
+        // メール確認あり設定 → 確認メールを送った旨を表示
+        showError('signup-error', '📧 確認メールを送ったで！メールのリンクをクリックしてからログインしてな。');
+        document.getElementById('signup-error').style.color = '#1d9bf0';
+        switchTab('login');
+        btn.disabled = false;
+        btn.textContent = 'アカウント作成';
       }
     }
   </script>
